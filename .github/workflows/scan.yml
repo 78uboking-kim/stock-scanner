@@ -44,7 +44,19 @@ jobs:
           else
             python scanner.py
             mkdir -p reports/intraday
-            echo "장마감 분석 완료. 실행 화면 아래 Artifacts의 report를 내려받으세요." > reports/intraday/summary.md
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          path = max(Path("reports").glob("*.json"))
+          rows = sorted(json.loads(path.read_text(encoding="utf-8")).items(), key=lambda x: x[1][1])
+          lines = [f"**{path.stem} 장마감 분석 완료.** 차트·수급은 실행 화면 Artifacts의 report에 있습니다.", ""]
+          counts = {g: sum(v[1] == g for _, v in rows) for g in "ADBC"}
+          lines.append("등급별 종목 수: " + str(counts))
+          if not counts["A"]:
+              lines.append("A등급 해당 종목 없음")
+          lines += ["", "| 등급 | 종목 | 코드 |", "|---|---|---|"] + [f"| {g} | {n} | {c} |" for c, (n, g) in rows]
+          Path("reports/intraday/summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
           fi
       - uses: actions/upload-artifact@v4
         with: {name: report, path: reports/, retention-days: 30}
