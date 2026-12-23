@@ -5,6 +5,9 @@ on:
     - cron: "7 5 * * 1-5"
     - cron: "37 9 * * 1-5"
   workflow_dispatch:   # Actions 화면의 Run workflow 버튼
+  push:                # 실행 설정을 고치면 한 번 시험 실행
+    branches: [main]
+    paths: [".github/workflows/scan.yml"]
 permissions:
   contents: read
   issues: write
@@ -21,10 +24,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
-      - run: pip install -r requirements.txt
-      - run: python test_scanner.py
+      - name: install
+        run: |
+          set -o pipefail
+          pip install -q -r requirements.txt 2>&1 | tee -a run.log
+      - name: test
+        run: |
+          set -o pipefail
+          python test_scanner.py 2>&1 | tee -a run.log
       - name: scan
         run: |
+          set -o pipefail
+          exec > >(tee -a run.log) 2>&1
+          if [ -z "$KRX_ID" ] || [ -z "$KRX_PW" ]; then
+            echo "저장소 Secrets에 KRX_ID / KRX_PW 가 없습니다."; exit 1
+          fi
           if [ "$(date +%H)" -ge 9 ] && [ "$(date +%H%M)" -lt 1530 ]; then
             python intraday.py
           else
@@ -38,3 +52,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh issue create --title "점검 $(date '+%m/%d %H:%M')" --body-file reports/intraday/summary.md
+      - name: report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          log = Path("run.log").read_text(errors="replace") if Path("run.log").exists() else "(기록 없음)"
+          for name in ("KRX_ID", "KRX_PW", "DART_API_KEY"):
+              if os.environ.get(name):
+                  log = log.replace(os.environ[name], "***")
+          Path("fail.md").write_text("실행 실패. 마지막 기록:\n\n```\n" + log[-6000:] + "\n```\n")
+          PY
+          gh issue create --title "실패 $(date '+%m/%d %H:%M')" --body-file fail.md
