@@ -1,0 +1,4 @@
+.env
+cache/
+reports/
+__pycache__/

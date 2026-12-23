@@ -1,0 +1,40 @@
+name: stock-scan
+on:
+  schedule:            # UTC 기준. 한국시간 평일 11:07, 14:07, 18:37 (GitHub 사정에 따라 늦어질 수 있음)
+    - cron: "7 2 * * 1-5"
+    - cron: "7 5 * * 1-5"
+    - cron: "37 9 * * 1-5"
+  workflow_dispatch:   # Actions 화면의 Run workflow 버튼
+permissions:
+  contents: read
+  issues: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KRX_ID: ${{ secrets.KRX_ID }}
+      KRX_PW: ${{ secrets.KRX_PW }}
+      DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: python test_scanner.py
+      - name: scan
+        run: |
+          if [ "$(date +%H)" -ge 9 ] && [ "$(date +%H%M)" -lt 1530 ]; then
+            python intraday.py
+          else
+            python scanner.py
+            mkdir -p reports/intraday
+            echo "장마감 분석 완료. 실행 화면 아래 Artifacts의 report를 내려받으세요." > reports/intraday/summary.md
+          fi
+      - uses: actions/upload-artifact@v4
+        with: {name: report, path: reports/, retention-days: 30}
+      - name: notify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue create --title "점검 $(date '+%m/%d %H:%M')" --body-file reports/intraday/summary.md
